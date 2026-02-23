@@ -21,6 +21,7 @@ class BatchDisplayUpdate:
 
     def __enter__(self):
         self.the_display.auto_refresh = False
+        return self
 
     def __exit__(self, unused1, unused2, unused3):
         self.the_display.refresh()
@@ -40,6 +41,21 @@ def load_state():
     return bool(microcontroller.nvm[3])
 
 
+def clamp_number(value):
+    """Clamp number to valid range [0, 9999]."""
+    if value > 9999:
+        return 0
+    return max(0, value)
+
+
+def reset_counter():
+    """Reset counter to 0 and save state."""
+    global number
+    number = 0
+    save_number(number)
+    update_display()
+
+
 def save_number(number):
     microcontroller.nvm[0:2] = number.to_bytes(2, 'little')
 
@@ -48,9 +64,7 @@ def load_number():
     try:
         number = int.from_bytes(microcontroller.nvm[0:2], 'little')
         print("[DEBUG]Number loaded from memory:", number)
-        if number > 9999:
-            number = 0  # Reset if the number is out of expected range
-        return number
+        return clamp_number(number)
     except ValueError:
         return 0
 
@@ -71,11 +85,16 @@ def update_display():
         print("[DEBUG]Display updated. Number:", number, "Locked:", locked)
 
 
+def init_neopixels():
+    """Initialize both onboard and rotary encoder NeoPixels."""
+    onboard_pixel = neopixel.NeoPixel(board.NEOPIXEL, 1)
+    encoder_pixel = rotary_neopixel.NeoPixel(seesaw, 6, 1)
+    return onboard_pixel, encoder_pixel
+
+
 def blink_neopixels():
     # Initialize onboard WS2812 LED
-    onboard_pixel = neopixel.NeoPixel(board.NEOPIXEL, 1)
-    # Initialize rotary encoder NEOPIXEL
-    encoder_pixel = rotary_neopixel.NeoPixel(seesaw, 6, 1)
+    onboard_pixel, encoder_pixel = init_neopixels()
     encoder_pixel.brightness = 1
     onboard_pixel.fill((0, 255, 0))
     encoder_pixel.fill((0, 255, 0))
@@ -92,9 +111,7 @@ def blink_neopixels():
 
 def rotary_neopixels():
     # Initialize onboard WS2812 LED
-    onboard_pixel = neopixel.NeoPixel(board.NEOPIXEL, 1)
-    # Initialize rotary encoder NEOPIXEL
-    encoder_pixel = rotary_neopixel.NeoPixel(seesaw, 6, 1)
+    onboard_pixel, encoder_pixel = init_neopixels()
     onboard_pixel.brightness = 0.5
     encoder_pixel.brightness = 0.5
     onboard_pixel.fill((0, 255, 0))
@@ -169,9 +186,7 @@ while True:
         if position != last_position:
             diff = last_position - position  # Reverse the direction
             number += diff
-            number = max(0, number)  # Prevent negative numbers
-            if number > 9999:
-                number = 0
+            number = clamp_number(number)  # Use clamp_number helper
             update_display()
             rotary_neopixels()
             save_number(number)
@@ -183,8 +198,7 @@ while True:
         if current_button_state != last_button_state:
             if not current_button_state:
                 number += 1
-                if number > 9999:
-                    number = 0
+                number = clamp_number(number)  # Use clamp_number helper
                 update_display()
                 print("[DEBUG]Button pressed. Number:", number)
                 blink_neopixels()  # Blink NeoPixels when the button is 
@@ -193,10 +207,7 @@ while True:
             press_time = time.monotonic()
             while not button.value:
                 if time.monotonic() - press_time > 3:
-                    number = 0
-                    locked = False
-                    update_display()
-                    save_number(number)
+                    reset_counter()  # Use reset_counter helper
                     print("[INFO]Button held for 3 seconds. Counter reset.")
                     time.sleep(1.5)
                     break
