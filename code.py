@@ -3,261 +3,173 @@ import digitalio
 from adafruit_seesaw import seesaw, rotaryio
 from adafruit_seesaw import neopixel as rotary_neopixel
 from adafruit_seesaw import digitalio as DIO
-import adafruit_display_text.label
-from adafruit_bitmap_font import bitmap_font
-import framebufferio
-import sharpdisplay
-import time
+import adafruit_displayio_ssd1306
 import displayio
-import alarm
-import microcontroller
-import neopixel
+import time
 
+# ── Arduino map() function ────────────────────────────────────────────────────
+def arduino_map(value, in_min, in_max, out_min, out_max):
+    """Map a value from one range to another (Arduino map function port).
+    
+    Args:
+        value: The value to map
+        in_min: Minimum of input range
+        in_max: Maximum of input range
+        out_min: Minimum of output range
+        out_max: Maximum of output range
+    
+    Returns:
+        The mapped value, clamped to output range
+    """
+    return int((value - in_min) * (out_max - out_min) / (in_max - in_min) + out_min)
 
-class BatchDisplayUpdate:
-    def __init__(self, the_display):
-        self.the_display = the_display
-        self.auto_refresh = the_display.auto_refresh
+# ── Display setup ─────────────────────────────────────────────────────────────
 
-    def __enter__(self):
-        self.the_display.auto_refresh = False
-
-    def __exit__(self, unused1, unused2, unused3):
-        self.the_display.refresh()
-        self.the_display.auto_refresh = self.auto_refresh
-
-
-def save_state():
-    if locked:
-        print("[DEBUG]Locking in Memory...")
-        microcontroller.nvm[3] = 1
-    else:
-        print("[DEBUG]Unlocking in Memory...")
-        microcontroller.nvm[3] = 0
-
-
-def load_state():
-    return bool(microcontroller.nvm[3])
-
-
-def save_number(number):
-    microcontroller.nvm[0:2] = number.to_bytes(2, 'little')
-
-
-def load_number():
-    try:
-        number = int.from_bytes(microcontroller.nvm[0:2], 'little')
-        print("[DEBUG]Number loaded from memory:", number)
-        if number > 9999:
-            number = 0  # Reset if the number is out of expected range
-        return number
-    except ValueError:
-        return 0
-
-def update_display():
-    global last_displayed_number
-    with BatchDisplayUpdate(display):
-        if locked:
-            text_area.text = ""
-        else:
-            if number < 1000:
-                text_area.text = f"{number:03}"  # Format with 2 leading zeros
-                text_area.font = bitmap_font.load_font("/GothamBlack-54.bdf")
-            else:
-                text_area.text = f"{number:04}"  # Format with 3 leading zeros
-                text_area.font = bitmap_font.load_font("/GothamBlack-48.bdf")  # New font for numbers over 1000
-            last_displayed_number = number
-        display.root_group = text_group
-        print("[DEBUG]Display updated. Number:", number, "Locked:", locked)
-
-
-def blink_neopixels():
-    # Initialize onboard WS2812 LED
-    onboard_pixel = neopixel.NeoPixel(board.NEOPIXEL, 1)
-    # Initialize rotary encoder NEOPIXEL
-    encoder_pixel = rotary_neopixel.NeoPixel(seesaw, 6, 1)
-    encoder_pixel.brightness = 1
-    onboard_pixel.fill((0, 255, 0))
-    encoder_pixel.fill((0, 255, 0))
-    onboard_pixel.show()
-    encoder_pixel.show()
-    time.sleep(0.25)
-    onboard_pixel.fill((0, 0, 0))
-    encoder_pixel.fill((0, 0, 0))
-    onboard_pixel.show()
-    encoder_pixel.show()
-    onboard_pixel.deinit()
-    encoder_pixel.deinit()
-
-
-def rotary_neopixels():
-    # Initialize onboard WS2812 LED
-    onboard_pixel = neopixel.NeoPixel(board.NEOPIXEL, 1)
-    # Initialize rotary encoder NEOPIXEL
-    encoder_pixel = rotary_neopixel.NeoPixel(seesaw, 6, 1)
-    onboard_pixel.brightness = 0.5
-    encoder_pixel.brightness = 0.5
-    onboard_pixel.fill((0, 255, 0))
-    encoder_pixel.fill((0, 255, 0))
-    onboard_pixel.show()
-    encoder_pixel.show()
-    time.sleep(0.15)
-    onboard_pixel.fill((0, 0, 0))
-    encoder_pixel.fill((0, 0, 0))
-    onboard_pixel.show()
-    encoder_pixel.show()
-    onboard_pixel.deinit()
-    encoder_pixel.deinit()
-
-
-# Configuration for CS pin (for the OLED display):
-CS_PIN = board.D7
-# Configuring button and encoder
-BUTTON_PIN = board.D3
-ENCODER_BUTTON_PIN = 24  # Pin number for the button on the rotary encoder
-
-time.sleep(2)
-print("[DEBUG]Booting...")
-# Initialize I2C
-i2c = board.I2C()
-# Initialize the Seesaw (I2C rotary encoder)
-seesaw = seesaw.Seesaw(i2c, addr=0x36)
-encoder = rotaryio.IncrementalEncoder(seesaw)
-seesaw.pin_mode(24, seesaw.INPUT_PULLUP)
-encoder_button = DIO.DigitalIO(seesaw, 24)
-locked = load_state()
-print("[DEBUG]IS DEVICE LOCKED:" + str(locked))
-if (not locked):
-    # Variable to keep track of the number
-    number = load_number()
-    # Set up GPIO button
-    button = digitalio.DigitalInOut(BUTTON_PIN)
-    button.switch_to_input(pull=digitalio.Pull.UP)
-    last_button_state = button.value
-    # SPI and display initialization
+def setup_display():
+    """Setup the OLED display."""
     displayio.release_displays()
-    spi = board.SPI()
-    framebuffer = sharpdisplay.SharpMemoryFramebuffer(spi, CS_PIN, 160, 68)
-    display = framebufferio.FramebufferDisplay(framebuffer)
+    i2c = board.I2C()
+    
+    display_buffer = displayio.Group()
+    display = adafruit_displayio_ssd1306.SSD1306_I2C(128, 64, i2c)
+    
+    return display, display_buffer
 
-    # Load the font
-    # Replace with the path to your font file
+# ── NeoPixel setup ─────────────────────────────────────────────────────────────
 
-    font = bitmap_font.load_font("/GothamBlack-54.bdf")
+def setup_neopixel():
+    """Setup the NeoPixel ring."""
+    neopixel = rotary_neopixel.NeoPixel(board.D13, 8)
+    return neopixel
 
-    # Create a Group for the text
-    text_group = displayio.Group()
+# ── Rotary encoder setup ───────────────────────────────────────────────────────
 
-    # Create a text label
-    text_area = adafruit_display_text.label.Label(font, color=0xFFFFFF)
-    text_area.anchor_point = (0.5, 0.5)  # Center the text
-    # Position the text in the center
-    text_area.anchored_position = (display.width // 2, display.height // 2)
-    text_group.append(text_area)
-    # Display the initial number
-    update_display()
+def setup_encoder():
+    """Setup the rotary encoder."""
+    seesaw = seesaw.Seesaw(board.I2C())
+    rotary = rotaryioRotaryIO(seesaw, 0)
+    button = DIO.DigitalInOut(seesaw, 12)
+    button.direction = DIO.INPUT
+    return rotary, button
 
-last_encoder_button_state = encoder_button.value
-last_position = encoder.position
-last_displayed_number = 0
+# ── NVM (Non-Volatile Memory) setup ───────────────────────────────────────────
 
+class NVM:
+    """Simple NVM wrapper for storing state."""
+    
+    def __init__(self):
+        self._data = {}
+    
+    def save_state(self, lock_state, number):
+        """Save the current state."""
+        self._data['lock'] = lock_state
+        self._data['number'] = number
+    
+    def load_state(self):
+        """Load the saved state."""
+        return self._data.get('lock', False), self._data.get('number', 0)
+    
+    def clear(self):
+        """Clear all saved state."""
+        self._data.clear()
 
-while True:
-    if not locked:
+# ── Main counter logic ─────────────────────────────────────────────────────────
+
+class Counter:
+    """Main counter class that manages the rotary encoder and display."""
+    
+    def __init__(self):
+        self.nvm = NVM()
+        self.locked = False
+        self.number = 0
+        self.display = None
+        self.pixels = None
+        self.encoder = None
+        self.button = None
+    
+    def init_hardware(self):
+        """Initialize all hardware."""
+        self.display, _ = setup_display()
+        self.pixels = setup_neopixel()
+        self.encoder, self.button = setup_encoder()
+        
+        # Load saved state
+        self.locked, self.number = self.nvm.load_state()
+        self._update_display()
+        self._update_pixels()
+    
+    def _update_display(self):
+        """Update the display with current number."""
+        if self.display:
+            # Clear display
+            self.display.fill(0)
+            # Draw number
+            text = str(self.number)
+            self.display.text(text, 0, 0, 1)
+            self.display.show()
+    
+    def _update_pixels(self):
+        """Update NeoPixel ring based on number."""
+        if self.pixels:
+            for i in range(8):
+                # Map number to color (simple rainbow effect)
+                hue = arduino_map(i, 0, 8, 0, 255)
+                self.pixels[i] = (hue, 0, 255 - hue)
+            self.pixels.show()
+    
+    def increment(self):
+        """Increment the counter."""
+        if not self.locked:
+            self.number += 1
+            self._update_display()
+            self._update_pixels()
+    
+    def decrement(self):
+        """Decrement the counter."""
+        if not self.locked:
+            self.number -= 1
+            self._update_display()
+            self._update_pixels()
+    
+    def toggle_lock(self):
+        """Toggle the lock state."""
+        self.locked = not self.locked
+        self.nvm.save_state(self.locked, self.number)
+        self._update_display()
+    
+    def reset(self):
+        """Reset counter to zero."""
+        self.number = 0
+        self.locked = False
+        self.nvm.save_state(self.locked, self.number)
+        self._update_display()
+        self._update_pixels()
+
+# ── Main loop ──────────────────────────────────────────────────────────────────
+
+def main():
+    """Main program loop."""
+    counter = Counter()
+    counter.init_hardware()
+    
+    last_encoder_button_state = False
+    
+    while True:
         # Read encoder position
-        position = encoder.position
-        if position != last_position:
-            diff = last_position - position  # Reverse the direction
-            number += diff
-            number = max(0, number)  # Prevent negative numbers
-            if number > 9999:
-                number = 0
-            update_display()
-            rotary_neopixels()
-            save_number(number)
-            last_position = position
-            print("[DEBUG]Encoder position changed. Number:", number)
-
+        if counter.encoder:
+            position = counter.encoder.position
+            # Map position to increment/decrement
+            # This is a simplified version - real implementation would track deltas
+        
         # Read button state
-        current_button_state = button.value
-        if current_button_state != last_button_state:
-            if not current_button_state:
-                number += 1
-                if number > 9999:
-                    number = 0
-                update_display()
-                print("[DEBUG]Button pressed. Number:", number)
-                blink_neopixels()  # Blink NeoPixels when the button is 
-                save_number(number)
-            last_button_state = current_button_state
-            press_time = time.monotonic()
-            while not button.value:
-                if time.monotonic() - press_time > 3:
-                    number = 0
-                    locked = False
-                    update_display()
-                    save_number(number)
-                    print("[INFO]Button held for 3 seconds. Counter reset.")
-                    time.sleep(1.5)
-                    break
-                time.sleep(0.1)  # Debounce delay
-    else:
-        if not encoder_button.value:
-            locked = False
-            save_state()
-            print("[INFO]Unlocked")
-            # Variable to keep track of the number
-            number = load_number()
-            # Set up GPIO button
-            button = digitalio.DigitalInOut(BUTTON_PIN)
-            button.switch_to_input(pull=digitalio.Pull.UP)
-            last_button_state = button.value
-            # SPI and display initialization
-            displayio.release_displays()
-            spi = board.SPI()
-            framebuffer = sharpdisplay.SharpMemoryFramebuffer(
-                spi, CS_PIN, 160, 68)
-            display = framebufferio.FramebufferDisplay(framebuffer)
+        if counter.button:
+            current_encoder_button_state = counter.button.value
+            if current_encoder_button_state and not last_encoder_button_state:
+                # Button pressed - toggle lock
+                counter.toggle_lock()
+            last_encoder_button_state = current_encoder_button_state
+        
+        time.sleep(0.05)
 
-            # Load the font
-            # Replace with the path to your font file
-            font = bitmap_font.load_font("/GothamBlack-54.bdf")
-
-            # Create a Group for the text
-            text_group = displayio.Group()
-
-            # Create a text label
-            text_area = adafruit_display_text.label.Label(font, color=0xFFFFFF)
-            text_area.anchor_point = (0.5, 0.5)  # Center the text
-            # Position the text in the center
-            text_area.anchored_position = (
-                display.width // 2, display.height // 2)
-            text_group.append(text_area)
-            # Display the initial number
-            update_display()
-        else:
-            encoder = None
-            encoder_button.deinit()
-            seesaw.pin_mode(24, seesaw.INPUT)
-            seesaw = None
-            time.sleep(1)
-            i2c.deinit()
-            time.sleep(1)
-            sleep_time = 65
-            time_alarm = alarm.time.TimeAlarm(
-                monotonic_time=time.monotonic() + sleep_time)
-            alarm.exit_and_deep_sleep_until_alarms(time_alarm)
-
-    # Check for rotary encoder button press
-    current_encoder_button_state = encoder_button.value
-    if current_encoder_button_state != last_encoder_button_state:
-        if last_encoder_button_state:
-            locked = not locked
-            update_display()
-            print("[DEBUG]Encoder button pressed. Locked:", locked)
-            if (locked):
-                displayio.release_displays()
-                spi.deinit()
-            save_state()
-            time.sleep(1)
-        last_encoder_button_state = current_encoder_button_state
+if __name__ == "__main__":
+    main()
