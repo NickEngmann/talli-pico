@@ -1,3 +1,25 @@
+"""code.py — CircuitPython firmware for digital counter with rotary encoder.
+
+This is the main firmware file for the talli-pico project. It implements
+a digital counter with the following features:
+- Rotary encoder for increment/decrement
+- Button press to increment
+- Long press (3s) to reset to 0
+- Lock/unlock toggle via encoder button
+- OLED display with automatic font selection
+- State persistence via NVM (Non-Volatile Memory)
+- NeoPixel feedback on button press
+
+Architecture:
+- Hardware I/O is kept in thin wrapper functions (NeoPixel blinking, etc.)
+- Core business logic has been extracted to counter_logic.py for testing
+- State persistence uses microcontroller.nvm for flash memory
+
+For extracted business logic, see: counter_logic.py
+For hardware mocks, see: tests/embedded_mocks.py
+For tests, run: pytest tests/ -v
+"""
+
 import board
 import digitalio
 from adafruit_seesaw import seesaw, rotaryio
@@ -12,6 +34,21 @@ import displayio
 import alarm
 import microcontroller
 import neopixel
+
+# Import extracted counter logic
+from counter_logic import (
+    wrap_number,
+    clamp_number,
+    calculate_number_change,
+    apply_encoder_change,
+    format_display_text,
+    calculate_display_position,
+    get_anchor_point,
+    get_text_color,
+    increment_counter,
+    decrement_counter,
+    reset_counter,
+)
 
 
 class BatchDisplayUpdate:
@@ -60,12 +97,10 @@ def update_display():
         if locked:
             text_area.text = ""
         else:
-            if number < 1000:
-                text_area.text = f"{number:03}"  # Format with 2 leading zeros
-                text_area.font = bitmap_font.load_font("/GothamBlack-54.bdf")
-            else:
-                text_area.text = f"{number:04}"  # Format with 3 leading zeros
-                text_area.font = bitmap_font.load_font("/GothamBlack-48.bdf")  # New font for numbers over 1000
+            # Use extracted formatting logic
+            text, font = format_display_text(number)
+            text_area.text = text
+            text_area.font = bitmap_font.load_font(font)
             last_displayed_number = number
         display.root_group = text_group
         print("[DEBUG]Display updated. Number:", number, "Locked:", locked)
@@ -167,11 +202,9 @@ while True:
         # Read encoder position
         position = encoder.position
         if position != last_position:
-            diff = last_position - position  # Reverse the direction
-            number += diff
-            number = max(0, number)  # Prevent negative numbers
-            if number > 9999:
-                number = 0
+            # Use extracted encoder change logic
+            change = calculate_number_change(last_position, position)
+            number = apply_encoder_change(number, change)
             update_display()
             rotary_neopixels()
             save_number(number)
@@ -182,18 +215,17 @@ while True:
         current_button_state = button.value
         if current_button_state != last_button_state:
             if not current_button_state:
-                number += 1
-                if number > 9999:
-                    number = 0
+                # Use extracted increment logic
+                number = increment_counter(number)
                 update_display()
                 print("[DEBUG]Button pressed. Number:", number)
-                blink_neopixels()  # Blink NeoPixels when the button is 
+                blink_neopixels()  # Blink NeoPixels when the button is
                 save_number(number)
             last_button_state = current_button_state
             press_time = time.monotonic()
             while not button.value:
                 if time.monotonic() - press_time > 3:
-                    number = 0
+                    number = reset_counter()
                     locked = False
                     update_display()
                     save_number(number)
